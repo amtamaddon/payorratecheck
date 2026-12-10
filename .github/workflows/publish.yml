@@ -27,8 +27,13 @@ jobs:
           M=$(aws s3 ls s3://$BUCKET/site/ | awk '{print $2}' | tr -d / | grep -E '^[0-9]{4}-[0-9]{2}$' | sort | tail -1)
           [ -n "$M" ] && aws s3 ls s3://$BUCKET/site/$M/READY >/dev/null 2>&1 || { echo "nothing ready"; exit 0; }
           HAVE=$(curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/data_month.txt 2>/dev/null | head -1)
-          [ "$HAVE" = "$M" ] && { echo "$M already published"; exit 0; }
+          # A month can be published again: a later run of the same month (a resume that finished the payers the first
+          # run held, December 2026) leaves a newer READY stamp. data_ready.txt keeps the stamp last published.
+          READY=$(aws s3 cp s3://$BUCKET/site/$M/READY - 2>/dev/null | head -1)
+          HAVE_READY=$(curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/data_ready.txt 2>/dev/null | head -1)
+          [ "$HAVE" = "$M" ] && { [ -z "$READY" ] || [ "$HAVE_READY" = "$READY" ]; } && { echo "$M already published ($READY)"; exit 0; }
           echo "month=$M" >> $GITHUB_OUTPUT
+          echo "ready=$READY" >> $GITHUB_OUTPUT
       - uses: actions/checkout@v4
         if: steps.ready.outputs.month
         with:
@@ -38,6 +43,7 @@ jobs:
         env:
           BUCKET: ${{ secrets.DATA_BUCKET }}
           M: ${{ steps.ready.outputs.month }}
+          READY: ${{ steps.ready.outputs.ready }}
         run: |
           aws s3 cp s3://$BUCKET/site/$M/manifest.json /tmp/manifest.json --only-show-errors
           # Read the manifest once: a failed assignment stops the run, while a failed $(...) inside "for" would loop zero
@@ -74,11 +80,12 @@ jobs:
                   sys.exit(f"::error::{p}: tax-ID- or SSN-like text; not publishing")
           PY
           echo "$M" > data_month.txt
+          echo "$READY" > data_ready.txt
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           if git diff --cached --quiet; then echo "$M: nothing changed" >> $GITHUB_STEP_SUMMARY; exit 0; fi
-          git commit -q -m "Monthly data: $M (gated build from the private refresh)"
+          git commit -q -m "Monthly data: $M (gated build from the private refresh, ready $READY)"
           git push -q
           # The push starts the Pages deploy (tested 2026-11-13; an extra build request only collided with it).
           echo "Published $M: $(git show --stat --oneline HEAD | tail -1)" >> $GITHUB_STEP_SUMMARY
