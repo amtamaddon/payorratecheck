@@ -8,3 +8,4 @@ Disallow: /*?npi=
 Disallow: /*&npi=
 Disallow: /mso.json
 Disallow: /data_month.txt
+Disallow: /data_ready.txt
